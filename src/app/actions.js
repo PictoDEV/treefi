@@ -1,7 +1,6 @@
 'use server';
 
 import prisma from '@/lib/prisma';
-import fs from 'fs';
 import path from 'path';
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
@@ -53,20 +52,31 @@ export async function createListing(formData) {
 
     let imageUrl = null;
 
-    // Handle image file upload to public/uploads directory
+    // Handle image file upload to Supabase Storage
     if (imageFile && imageFile.size > 0 && typeof imageFile.arrayBuffer === 'function') {
-      const uploadsDir = path.join(process.cwd(), 'public', 'uploads');
-      fs.mkdirSync(uploadsDir, { recursive: true });
-
       const fileExt = path.extname(imageFile.name) || '.jpg';
       const uniqueFileName = `${Date.now()}-${Math.random().toString(36).substring(2, 9)}${fileExt}`;
-      const filePath = path.join(uploadsDir, uniqueFileName);
 
       const arrayBuffer = await imageFile.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
-      fs.writeFileSync(filePath, buffer);
 
-      imageUrl = `/uploads/${uniqueFileName}`;
+      const { data: uploadData, error: uploadError } = await supabase.storage
+        .from('listings')
+        .upload(uniqueFileName, buffer, {
+          contentType: imageFile.type || 'image/jpeg',
+          upsert: false
+        });
+
+      if (uploadError) {
+        console.error("Supabase Storage upload failed:", uploadError);
+        throw new Error(`Failed to upload image: ${uploadError.message}. Make sure you have created a public bucket named 'listings' in your Supabase dashboard.`);
+      }
+
+      const { data: { publicUrl } } = supabase.storage
+        .from('listings')
+        .getPublicUrl(uniqueFileName);
+
+      imageUrl = publicUrl;
     } else {
       // Fall back to a type-matched Unsplash image
       const typeImages = {
