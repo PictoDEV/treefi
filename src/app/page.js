@@ -1,14 +1,10 @@
 import prisma from "@/lib/prisma";
-import { seedDatabase } from "@/lib/seed";
 import ListingsClient from "@/components/ListingsClient";
 
 // Disable static caching for live database queries
 export const revalidate = 0;
 
 export default async function Home() {
-  // Call DB seed function on load
-  await seedDatabase();
-
   // Query all active listings
   const listings = await prisma.listing.findMany({
     orderBy: { createdAt: 'desc' }
