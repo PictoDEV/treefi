@@ -1,6 +1,6 @@
 'use server';
 
-import prisma from '@/lib/prisma';
+import supabaseAdmin from '@/lib/supabase/admin';
 import path from 'path';
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
@@ -31,18 +31,31 @@ export async function createListing(formData) {
 
     const userId = authUser.id;
 
-    // Ensure user exists in our Prisma User table (Profile Sync)
-    let dbUser = await prisma.user.findUnique({ where: { id: userId } });
+    // Ensure user exists in our users table (Profile Sync)
+    const { data: dbUser, error: dbUserError } = await supabaseAdmin
+      .from('users')
+      .select('*')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (dbUserError) {
+      throw new Error(`Database error checking user: ${dbUserError.message}`);
+    }
+
     if (!dbUser) {
-      dbUser = await prisma.user.create({
-        data: {
+      const { error: createError } = await supabaseAdmin
+        .from('users')
+        .insert({
           id: userId,
           email: authUser.email,
           name: authUser.user_metadata?.full_name || authUser.email.split('@')[0],
-          upiId: null,
-          upiName: null
-        }
-      });
+          upi_id: null,
+          upi_name: null
+        });
+
+      if (createError) {
+        throw new Error(`Failed to sync user profile: ${createError.message}`);
+      }
     }
 
     const fundingGoal = parseFloat(fundingGoalStr);
@@ -88,21 +101,27 @@ export async function createListing(formData) {
       imageUrl = typeImages[type] || typeImages.GARDEN;
     }
 
-    const newListing = await prisma.listing.create({
-      data: {
+    const { data: newListing, error: insertError } = await supabaseAdmin
+      .from('listings')
+      .insert({
         title,
         description,
         type,
         location,
-        imageUrl,
-        fundingGoal,
-        currentFunding: 0,
-        userId,
-        facebookUrl,
-        instagramUrl,
-        youtubeUrl
-      }
-    });
+        image_url: imageUrl,
+        funding_goal: fundingGoal,
+        current_funding: 0,
+        user_id: userId,
+        facebook_url: facebookUrl,
+        instagram_url: instagramUrl,
+        youtube_url: youtubeUrl
+      })
+      .select()
+      .single();
+
+    if (insertError) {
+      throw new Error(`Failed to create listing: ${insertError.message}`);
+    }
 
     revalidatePath('/');
     return { success: true, listingId: newListing.id };
@@ -127,26 +146,31 @@ export async function submitContribution(data) {
     }
 
     // Step 1: Create contribution as VERIFIED immediately
-    await prisma.contribution.create({
-      data: {
+    const { error: contribError } = await supabaseAdmin
+      .from('contributions')
+      .insert({
         amount,
-        donorName,
-        donorEmail: donorEmail || null,
-        transactionRef,
+        donor_name: donorName,
+        donor_email: donorEmail || null,
+        transaction_ref: transactionRef,
         status: "VERIFIED",  // Auto-verified — no approval step needed
-        listingId
-      }
-    });
+        listing_id: listingId
+      });
 
-    // Step 2: Immediately increment listing's current funding
-    await prisma.listing.update({
-      where: { id: listingId },
-      data: {
-        currentFunding: {
-          increment: amount
-        }
-      }
-    });
+    if (contribError) {
+      throw new Error(`Failed to submit contribution record: ${contribError.message}`);
+    }
+
+    // Step 2: Immediately increment listing's current funding atomically via RPC function
+    const { error: rpcError } = await supabaseAdmin
+      .rpc('increment_funding', {
+        p_listing_id: listingId,
+        p_amount: amount
+      });
+
+    if (rpcError) {
+      throw new Error(`Failed to increment listing funding: ${rpcError.message}`);
+    }
 
     revalidatePath(`/listings/${listingId}`);
     revalidatePath('/');
@@ -181,17 +205,20 @@ export async function updateUpiSettings(formData) {
     const userId = authUser.id;
 
     // Upsert UPI profile settings
-    await prisma.user.upsert({
-      where: { id: userId },
-      update: { upiId, upiName },
-      create: {
+    const { error: upsertError } = await supabaseAdmin
+      .from('users')
+      .upsert({
         id: userId,
         email: authUser.email,
         name: authUser.user_metadata?.full_name || authUser.email.split('@')[0],
-        upiId,
-        upiName
-      }
-    });
+        upi_id: upiId,
+        upi_name: upiName,
+        updated_at: new Date().toISOString()
+      });
+
+    if (upsertError) {
+      throw new Error(`Failed to save settings: ${upsertError.message}`);
+    }
 
     revalidatePath('/dashboard');
     return { success: true };

@@ -1,4 +1,4 @@
-import prisma from "@/lib/prisma";
+import supabaseAdmin from "@/lib/supabase/admin";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, MapPin, Tag, Calendar, User, Clock, Check } from "lucide-react";
@@ -7,26 +7,81 @@ import DonationClientSection from "@/components/DonationClientSection";
 // Disable static caching for live database query updates
 export const revalidate = 0;
 
+function mapUser(dbUser) {
+  if (!dbUser) return null;
+  return {
+    id: dbUser.id,
+    email: dbUser.email,
+    name: dbUser.name,
+    upiId: dbUser.upi_id,
+    upiName: dbUser.upi_name,
+    createdAt: dbUser.created_at,
+    updatedAt: dbUser.updated_at
+  };
+}
+
+function mapListing(dbListing) {
+  if (!dbListing) return null;
+  return {
+    id: dbListing.id,
+    title: dbListing.title,
+    description: dbListing.description,
+    type: dbListing.type,
+    location: dbListing.location,
+    imageUrl: dbListing.image_url,
+    fundingGoal: dbListing.funding_goal,
+    currentFunding: dbListing.current_funding,
+    createdAt: dbListing.created_at,
+    updatedAt: dbListing.updated_at,
+    facebookUrl: dbListing.facebook_url,
+    instagramUrl: dbListing.instagram_url,
+    youtubeUrl: dbListing.youtube_url,
+    userId: dbListing.user_id,
+    user: mapUser(dbListing.users)
+  };
+}
+
+function mapContribution(dbContribution) {
+  if (!dbContribution) return null;
+  return {
+    id: dbContribution.id,
+    amount: dbContribution.amount,
+    donorName: dbContribution.donor_name,
+    donorEmail: dbContribution.donor_email,
+    transactionRef: dbContribution.transaction_ref,
+    status: dbContribution.status,
+    createdAt: dbContribution.created_at,
+    listingId: dbContribution.listing_id,
+    donorId: dbContribution.donor_id
+  };
+}
+
 export default async function ListingDetails({ params }) {
   // Await the params for dynamic route parameters (required in Next.js 15/16)
   const resolvedParams = await params;
   const { id } = resolvedParams;
 
-  // 1. Fetch listing details
-  const listing = await prisma.listing.findUnique({
-    where: { id },
-    include: { user: true }
-  });
+  // 1. Fetch listing details and owner info
+  const { data: dbListing, error: listingError } = await supabaseAdmin
+    .from('listings')
+    .select('*, users(*)')
+    .eq('id', id)
+    .maybeSingle();
 
-  if (!listing) {
+  if (listingError || !dbListing) {
     return notFound();
   }
 
+  const listing = mapListing(dbListing);
+
   // 2. Fetch recent contributions
-  const contributions = await prisma.contribution.findMany({
-    where: { listingId: id },
-    orderBy: { createdAt: 'desc' }
-  });
+  const { data: dbContributions, error: contribsError } = await supabaseAdmin
+    .from('contributions')
+    .select('*')
+    .eq('listing_id', id)
+    .order('created_at', { ascending: false });
+
+  const contributions = (dbContributions || []).map(mapContribution);
 
   const progressPercent = Math.min(
     Math.round((listing.currentFunding / listing.fundingGoal) * 100),
@@ -48,7 +103,6 @@ export default async function ListingDetails({ params }) {
           gridTemplateColumns: '2fr 1fr',
           gap: '40px',
           alignItems: 'start',
-          // Responsive layout override via raw flex/grid wraps
         }} className="responsive-listing-grid">
           
           {/* Left Column: Details & Images */}
@@ -75,7 +129,7 @@ export default async function ListingDetails({ params }) {
               <div style={{ display: 'flex', alignItems: 'center', gap: '16px', fontSize: '0.9rem', color: 'var(--text-muted)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <User size={16} />
-                  <span>Created by <strong>{listing.user.name || 'Anonymous Fundraiser'}</strong></span>
+                  <span>Created by <strong>{listing.user?.name || 'Anonymous Fundraiser'}</strong></span>
                 </div>
                 <span>•</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

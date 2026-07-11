@@ -1,14 +1,41 @@
-import prisma from "@/lib/prisma";
+import supabaseAdmin from "@/lib/supabase/admin";
 import ListingsClient from "@/components/ListingsClient";
 
 // Disable static caching for live database queries
 export const revalidate = 0;
 
+function mapListing(dbListing) {
+  if (!dbListing) return null;
+  return {
+    id: dbListing.id,
+    title: dbListing.title,
+    description: dbListing.description,
+    type: dbListing.type,
+    location: dbListing.location,
+    imageUrl: dbListing.image_url,
+    fundingGoal: dbListing.funding_goal,
+    currentFunding: dbListing.current_funding,
+    createdAt: dbListing.created_at,
+    updatedAt: dbListing.updated_at,
+    facebookUrl: dbListing.facebook_url,
+    instagramUrl: dbListing.instagram_url,
+    youtubeUrl: dbListing.youtube_url,
+    userId: dbListing.user_id
+  };
+}
+
 export default async function Home() {
-  // Query all active listings
-  const listings = await prisma.listing.findMany({
-    orderBy: { createdAt: 'desc' }
-  });
+  // Query all active listings from Supabase
+  const { data, error } = await supabaseAdmin
+    .from('listings')
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    console.error("Error fetching listings from Supabase:", error);
+  }
+
+  const listings = (data || []).map(mapListing);
 
   return (
     <div>
